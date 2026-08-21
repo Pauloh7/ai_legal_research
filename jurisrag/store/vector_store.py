@@ -102,15 +102,28 @@ def search_lexical(conn: psycopg.Connection, query: str, limit: int = 5) -> list
 
     Complementa a busca vetorial para termos jurídicos exatos (número de lei,
     súmula, nome de parte) que a similaridade semântica pode não priorizar.
+
+    Usa OR entre os termos da pergunta (via `to_tsquery` sobre os lexemas
+    extraídos com `to_tsvector`), não AND (o comportamento padrão de
+    `plainto_tsquery`): perguntas em linguagem natural raramente têm *todos*
+    os seus termos presentes num único chunk, então exigir todos undermina o
+    propósito da busca lexical. Com OR, `ts_rank_cd` ainda pontua mais alto
+    quem casa mais termos — só não descarta quem casa só um.
     """
     return conn.execute(
         """
+        WITH query AS (
+            SELECT to_tsquery(
+                'portuguese',
+                array_to_string(tsvector_to_array(to_tsvector('portuguese', %s)), ' | ')
+            ) AS tsq
+        )
         SELECT source_id, chunk_index, tribunal, classe, relator, data_julgamento, content,
-               ts_rank_cd(content_tsv, plainto_tsquery('portuguese', %s)) AS score
-        FROM ementas
-        WHERE content_tsv @@ plainto_tsquery('portuguese', %s)
+               ts_rank_cd(content_tsv, query.tsq) AS score
+        FROM ementas, query
+        WHERE content_tsv @@ query.tsq
         ORDER BY score DESC
         LIMIT %s
         """,
-        (query, query, limit),
+        (query, limit),
     ).fetchall()
