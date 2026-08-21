@@ -167,9 +167,25 @@ Os dois rankings são combinados por **Reciprocal Rank Fusion** (`jurisrag/retri
 
 ## Dados de exemplo
 
-O arquivo [`data/sample_ementas.json`](data/sample_ementas.json) contém **6 ementas fictícias** (tribunal, relatores e teor inventados), usadas apenas para demonstrar o pipeline de ponta a ponta sem depender de uma base real. Não são decisões judiciais reais.
+Duas fontes de dados, ambas no mesmo formato JSON (`source_id`, `ementa`, `tribunal`, `classe`, `relator`, `data_julgamento`):
 
-Para usar dados reais, gere um JSON no mesmo formato (`source_id`, `ementa`, `tribunal`, `classe`, `relator`, `data_julgamento`) a partir de uma fonte legítima de jurisprudência — por exemplo, reaproveitando a camada de coleta do [CrawlerJus](https://github.com/Pauloh7/CrawlerJus).
+### Sample fictício (`data/sample_ementas.json`)
+
+**6 ementas fictícias** (tribunal, relatores e teor inventados), usadas para demonstrar o pipeline de ponta a ponta sem depender de internet ou de uma base real. Não são decisões judiciais reais — é o dado padrão usado pelo `docker compose exec api python scripts/ingest.py` e pelo golden set de avaliação (`jurisrag/evaluation/golden_set.py`).
+
+### Ementas reais do TJAL (`data/tjal_ementas.json`)
+
+Um recorte de **decisões reais** do Tribunal de Justiça de Alagoas, gerado a partir do dataset público [`joelniklaus/brazilian_court_decisions`](https://huggingface.co/datasets/joelniklaus/brazilian_court_decisions) (4.043 ementas do TJAL, sem licença formal declarada pelo mantenedor — o próprio card do dataset orienta o uso conforme a legislação brasileira, já que decisões judiciais são atos processuais públicos; usado aqui apenas para fins de estudo/portfólio).
+
+O dataset de origem não tem um campo de "classe processual" (ex: Apelação Cível); o campo `classe` deste JSON foi preenchido com o **órgão julgador** (ex: "1ª Câmara Cível"), o metadado mais próximo disponível — não é uma classe processual no sentido estrito.
+
+Para gerar (ou regerar, com outro tamanho/split) esse arquivo:
+
+```bash
+poetry run python scripts/download_real_ementas.py --split test --limit 40
+```
+
+O golden set de avaliação (`tests/manual/eval_retrieval.py`) ainda cobre só o sample fictício — estender para o corpus real é um próximo passo natural (ver [Limitações e próximos passos](#limitações-e-próximos-passos)).
 
 ---
 
@@ -192,11 +208,17 @@ docker compose up -d
 
 A API ficará disponível em `http://localhost:8001` (Swagger em `/docs`).
 
-### Indexando os dados de exemplo
+### Indexando os dados
 
 ```bash
+# sample fictício (padrão)
 docker compose exec api python scripts/ingest.py
+
+# ementas reais do TJAL (já versionadas em data/tjal_ementas.json)
+docker compose exec api python scripts/ingest.py data/tjal_ementas.json
 ```
+
+Os dois podem ser indexados juntos (comandos independentes, `ON CONFLICT` por `source_id` evita duplicar se rodar de novo).
 
 ### Desenvolvimento local sem Docker
 
@@ -298,9 +320,10 @@ Projeto voltado para estudo e portfólio, com um MVP funcional de ponta a ponta.
 
 - reranking com cross-encoder sobre o top-k antes de gerar a resposta;
 - filtros por metadado (tribunal, classe, período) combinados à busca híbrida;
-- pipeline de ingestão incremental a partir de uma fonte real de jurisprudência;
 - observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus;
-- a busca lexical hoje usa `ts_rank_cd` do Postgres (não o Okapi BM25 literal) e o pool de candidatos por método é fixo em 20 — passar a medir isso separadamente em `evals/` (recall vetorial-só vs. híbrido) ajudaria a validar se vale a pena trocar por algo mais sofisticado.
+- a busca lexical hoje usa `ts_rank_cd` do Postgres (não o Okapi BM25 literal) e o pool de candidatos por método é fixo em 20 — passar a medir isso separadamente em `evals/` (recall vetorial-só vs. híbrido) ajudaria a validar se vale a pena trocar por algo mais sofisticado;
+- estender o golden set de avaliação (`jurisrag/evaluation/golden_set.py`) para cobrir também o corpus real do TJAL, hoje restrito ao sample fictício;
+- ingestão incremental (hoje `scripts/ingest.py`/`scripts/download_real_ementas.py` são execuções pontuais) a partir de uma fonte real de jurisprudência com atualização contínua, possivelmente reaproveitando a camada de coleta do CrawlerJus para outros tribunais além do TJAL.
 
 ---
 
