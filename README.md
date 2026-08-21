@@ -253,7 +253,9 @@ Cobrem chunking (limites, overlap, corte de palavra), carregamento de documentos
 poetry run python tests/manual/eval_retrieval.py
 ```
 
-Mede **recall@k** contra um conjunto de perguntas com fonte esperada conhecida (`GOLDEN_SET`) — ou seja, valida se o chunk correto está entre os top-k recuperados, não apenas se a resposta "parece boa". Fica fora do CI por depender de embeddings e modelo reais.
+Mede **recall@k** (em k=1,3,5,10) e **MRR** (*mean reciprocal rank*) contra um conjunto de perguntas com fonte esperada conhecida (`jurisrag/evaluation/golden_set.py`) — ou seja, valida se o chunk correto está entre os top-k recuperados, e em que posição, não apenas se a resposta "parece boa". Fica fora do CI por depender de embeddings e modelo reais.
+
+Cada execução grava um JSON versionado em [`evals/results/`](evals/results/), nomeado por timestamp e hash do commit, para acompanhar a evolução do recall/MRR ao longo do tempo (ex: comparar antes/depois de uma mudança no chunking ou na estratégia de busca). As funções de cálculo das métricas (`jurisrag/evaluation/metrics.py`) são puras e têm testes unitários no CI — só a parte que consulta o Postgres/Ollama fica fora dele.
 
 ### Lint
 
@@ -288,7 +290,6 @@ Projeto voltado para estudo e portfólio, com um MVP funcional de ponta a ponta.
 - busca híbrida (BM25 + vetorial), já que termos jurídicos exatos (número de lei, súmula) tendem a falhar em busca puramente semântica;
 - reranking com cross-encoder sobre o top-k antes de gerar a resposta;
 - filtros por metadado (tribunal, classe, período) combinados à busca vetorial;
-- métricas agregadas de avaliação (recall@k, MRR) versionadas e acompanhadas ao longo do tempo, não só impressas em um script manual;
 - pipeline de ingestão incremental a partir de uma fonte real de jurisprudência;
 - observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus.
 

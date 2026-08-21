@@ -2,64 +2,106 @@
 
 Requer Postgres (com pgvector) e Ollama rodando, além da base já indexada via
 `python scripts/ingest.py`. Não roda no CI porque depende de serviços externos
-e de um modelo de embeddings real — mede recall@k contra um conjunto de
-perguntas com fonte esperada conhecida (golden set).
+e de um modelo de embeddings real — mede recall@k e MRR contra um conjunto de
+perguntas com fonte esperada conhecida (golden set), e grava o resultado em
+evals/results/ para permitir comparar a qualidade do retrieval ao longo do
+tempo (por commit).
 
 Uso:
     poetry run python tests/manual/eval_retrieval.py
 """
 
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+from jurisrag.evaluation.golden_set import GOLDEN_SET
+from jurisrag.evaluation.metrics import hit_at_k, mean_reciprocal_rank, reciprocal_rank
 from jurisrag.retrieval.retriever import retrieve
 from jurisrag.store.vector_store import get_connection
 
-GOLDEN_SET = [
-    {
-        "question": "Cabe indenização por dano moral por inscrição indevida em cadastro de inadimplentes?",
-        "expected_source_id": "SAMPLE-0001",
-    },
-    {
-        "question": "Multa por rescisão antecipada de contrato de prestação de serviços pode ser considerada abusiva?",
-        "expected_source_id": "SAMPLE-0002",
-    },
-    {
-        "question": "É possível conceder tutela de urgência para fornecimento de medicamento?",
-        "expected_source_id": "SAMPLE-0003",
-    },
-    {
-        "question": "Como funciona a revisão do valor da pensão alimentícia?",
-        "expected_source_id": "SAMPLE-0004",
-    },
-    {
-        "question": "Quais os requisitos para reconhecimento de usucapião extraordinária?",
-        "expected_source_id": "SAMPLE-0005",
-    },
-    {
-        "question": "Quais requisitos para ação renovatória de contrato de locação comercial?",
-        "expected_source_id": "SAMPLE-0006",
-    },
-]
+RESULTS_DIR = Path(__file__).resolve().parents[2] / "evals" / "results"
+K_VALUES = (1, 3, 5, 10)
+MAX_K = max(K_VALUES)
 
 
-def recall_at_k(top_k: int = 3) -> float:
+def _git_sha() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
+def run() -> dict:
     conn = get_connection()
-    hits = 0
+    per_question = []
 
     for case in GOLDEN_SET:
-        retrieved = retrieve(conn, case["question"], top_k=top_k)
-        retrieved_ids = {chunk.source_id for chunk in retrieved}
+        retrieved = retrieve(conn, case["question"], top_k=MAX_K)
+        retrieved_ids = [chunk.source_id for chunk in retrieved]
+        expected_id = case["expected_source_id"]
 
-        hit = case["expected_source_id"] in retrieved_ids
-        hits += hit
-
-        print(
-            f"{'OK ' if hit else 'MISS'} | {case['question'][:60]!r} "
-            f"-> esperado {case['expected_source_id']}, recuperado {sorted(retrieved_ids)}"
+        per_question.append(
+            {
+                "question": case["question"],
+                "expected_source_id": expected_id,
+                "retrieved_ids": retrieved_ids,
+                "reciprocal_rank": reciprocal_rank(retrieved_ids, expected_id),
+                "hits": {
+                    k: hit_at_k(retrieved_ids, expected_id, k) for k in K_VALUES
+                },
+            }
         )
 
-    score = hits / len(GOLDEN_SET)
-    print(f"\nrecall@{top_k}: {score:.2%} ({hits}/{len(GOLDEN_SET)})")
-    return score
+    recall = {
+        k: sum(q["hits"][k] for q in per_question) / len(per_question)
+        for k in K_VALUES
+    }
+    mrr = mean_reciprocal_rank([q["reciprocal_rank"] for q in per_question])
+
+    return {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "git_sha": _git_sha(),
+        "golden_set_size": len(per_question),
+        "recall_at_k": {f"recall@{k}": score for k, score in recall.items()},
+        "mrr": mrr,
+        "per_question": per_question,
+    }
+
+
+def _print_report(result: dict) -> None:
+    for q in result["per_question"]:
+        hit = q["hits"][3]
+        print(
+            f"{'OK ' if hit else 'MISS'} | {q['question'][:60]!r} "
+            f"-> esperado {q['expected_source_id']}, "
+            f"recuperado(top3) {q['retrieved_ids'][:3]}"
+        )
+
+    print()
+    for label, score in result["recall_at_k"].items():
+        print(f"{label}: {score:.2%}")
+    print(f"MRR: {result['mrr']:.4f}")
+
+
+def _save_result(result: dict) -> Path:
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    safe_timestamp = result["timestamp"].replace(":", "-")
+    out_path = RESULTS_DIR / f"{safe_timestamp}_{result['git_sha']}.json"
+    out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    return out_path
+
+
+def main() -> None:
+    result = run()
+    _print_report(result)
+
+    out_path = _save_result(result)
+    print(f"\nResultado salvo em {out_path}")
 
 
 if __name__ == "__main__":
-    recall_at_k()
+    main()
