@@ -1,0 +1,50 @@
+[
+  {
+    "source_id": "SAMPLE-0001",
+    "tribunal": "Tribunal Fictício de Justiça",
+    "classe": "Apelação Cível",
+    "relator": "Des. Fictício da Silva",
+    "data_julgamento": "2025-03-10",
+    "ementa": "APELAÇÃO CÍVEL. RESPONSABILIDADE CIVIL. DANO MORAL. INSCRIÇÃO INDEVIDA EM CADASTRO DE INADIMPLENTES. A inscrição do nome do consumidor em cadastro de proteção ao crédito, sem a comprovação da existência de débito ou de prévia notificação, configura ato ilícito apto a gerar dano moral in re ipsa, sendo desnecessária a prova do prejuízo. Precedentes fictícios do próprio tribunal utilizados apenas como exemplo. Valor da indenização fixado conforme critérios de razoabilidade e proporcionalidade, considerando a capacidade econômica das partes e o caráter pedagógico da condenação. Recurso conhecido e parcialmente provido."
+  },
+  {
+    "source_id": "SAMPLE-0002",
+    "tribunal": "Tribunal Fictício de Justiça",
+    "classe": "Apelação Cível",
+    "relator": "Desa. Exemplo Pereira",
+    "data_julgamento": "2025-05-22",
+    "ementa": "DIREITO DO CONSUMIDOR. CONTRATO DE PRESTAÇÃO DE SERVIÇOS. CLÁUSULA ABUSIVA. NULIDADE. É nula, por abusividade, a cláusula contratual que impõe ao consumidor multa desproporcional em caso de rescisão antecipada, por violar o equilíbrio contratual e o princípio da boa-fé objetiva previsto no Código de Defesa do Consumidor. Reconhecida a nulidade da cláusula, cabe a redução proporcional da multa aos parâmetros de razoabilidade. Sentença reformada em parte."
+  },
+  {
+    "source_id": "SAMPLE-0003",
+    "tribunal": "Tribunal Fictício de Justiça",
+    "classe": "Agravo de Instrumento",
+    "relator": "Des. Fictício da Silva",
+    "data_julgamento": "2025-06-02",
+    "ementa": "AGRAVO DE INSTRUMENTO. TUTELA DE URGÊNCIA. DIREITO À SAÚDE. FORNECIMENTO DE MEDICAMENTO. Presentes a probabilidade do direito, evidenciada por relatório médico que indica a necessidade do tratamento, e o perigo de dano decorrente da urgência da situação clínica, é cabível a concessão de tutela de urgência para determinar o fornecimento do medicamento pleiteado, independentemente de prévia inclusão em lista administrativa, quando comprovada a ineficácia dos tratamentos alternativos disponibilizados. Agravo desprovido."
+  },
+  {
+    "source_id": "SAMPLE-0004",
+    "tribunal": "Tribunal Fictício de Justiça",
+    "classe": "Apelação Cível",
+    "relator": "Desa. Exemplo Pereira",
+    "data_julgamento": "2025-07-14",
+    "ementa": "DIREITO DE FAMÍLIA. AÇÃO DE ALIMENTOS. BINÔMIO NECESSIDADE-POSSIBILIDADE. A fixação do valor da pensão alimentícia deve observar o binômio necessidade do alimentando e possibilidade do alimentante, sem prejuízo da subsistência deste último. Comprovada a alteração na capacidade financeira do alimentante desde a fixação original, é cabível a revisão do valor fixado, em observância ao princípio da proporcionalidade. Recurso parcialmente provido para reduzir o percentual fixado."
+  },
+  {
+    "source_id": "SAMPLE-0005",
+    "tribunal": "Tribunal Fictício de Justiça",
+    "classe": "Apelação Cível",
+    "relator": "Des. Modelo Souza",
+    "data_julgamento": "2025-08-30",
+    "ementa": "DIREITO CIVIL. USUCAPIÃO EXTRAORDINÁRIA. POSSE MANSA E PACÍFICA. PRAZO. Comprovado o exercício de posse mansa, pacífica e ininterrupta sobre o imóvel pelo período legal exigido, com animus domini, é de se reconhecer o direito à usucapião extraordinária, independentemente de justo título ou boa-fé, nos termos da legislação civil aplicável. Improcede a alegação de interrupção da posse quando não demonstrado ato inequívoco de oposição pelo antigo proprietário. Recurso desprovido, mantida a sentença de procedência."
+  },
+  {
+    "source_id": "SAMPLE-0006",
+    "tribunal": "Tribunal Fictício de Justiça",
+    "classe": "Apelação Cível",
+    "relator": "Des. Modelo Souza",
+    "data_julgamento": "2025-09-18",
+    "ementa": "DIREITO EMPRESARIAL. CONTRATO DE LOCAÇÃO COMERCIAL. AÇÃO RENOVATÓRIA. REQUISITOS. Para o exercício do direito à renovação compulsória do contrato de locação comercial, exige-se a comprovação cumulativa dos requisitos legais: contrato escrito com prazo determinado, prazo mínimo contínuo de cinco anos e exploração do mesmo ramo de atividade pelo prazo mínimo de três anos. Ausente qualquer um dos requisitos, é indevida a renovação compulsória, ressalvada a possibilidade de renovação por livre negociação entre as partes. Apelação desprovida."
+  }
+]

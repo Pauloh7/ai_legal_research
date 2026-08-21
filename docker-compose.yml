@@ -1,0 +1,92 @@
+services:
+  api:
+    build:
+      context: .
+      args:
+        ENV: dev
+
+    ports:
+      - "127.0.0.1:8001:8000"
+
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/jurisrag
+      OLLAMA_HOST: http://ollama:11434
+      EMBEDDING_MODEL: nomic-embed-text
+      CHAT_MODEL: qwen3:8b
+      PYTHONPATH: /app
+
+    volumes:
+      - .:/app
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+
+    command:
+      uvicorn api.router:app
+      --host 0.0.0.0
+      --port 8000
+      --reload
+
+
+  postgres:
+    image: pgvector/pgvector:pg16
+
+    ports:
+      - "127.0.0.1:5433:5432"
+
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: jurisrag
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U postgres -d jurisrag
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+
+  ollama:
+    image: ollama/ollama:latest
+
+    volumes:
+      - ollama_data:/root/.ollama
+
+    healthcheck:
+      test:
+        - CMD
+        - ollama
+        - list
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+
+  ollama-init:
+    image: ollama/ollama:latest
+
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+    entrypoint: /bin/sh
+
+    command:
+      - -c
+      - "ollama pull nomic-embed-text && ollama pull qwen3:8b"
+
+
+volumes:
+  postgres_data:
+  ollama_data:

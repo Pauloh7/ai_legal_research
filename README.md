@@ -1,0 +1,313 @@
+# JurisRAG
+
+[![CI](https://github.com/Pauloh7/ai_legal_research/actions/workflows/ci.yml/badge.svg)](https://github.com/Pauloh7/ai_legal_research/actions/workflows/ci.yml)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/release/python-3120/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+Sistema de RAG (*Retrieval-Augmented Generation*) jurídico: indexa ementas em um banco vetorial e responde perguntas em linguagem natural citando as fontes usadas, em vez de apenas "conversar" com um LLM sem apoio em dados reais.
+
+Projeto de portfólio complementar ao [CrawlerJus](https://github.com/Pauloh7/CrawlerJus): lá o foco é coleta resiliente de dados processuais; aqui o foco é **busca semântica e geração com citação** sobre uma base documental.
+
+---
+
+## Sumário
+
+- [Visão geral](#visão-geral)
+- [Arquitetura](#arquitetura)
+- [Stack](#stack)
+- [Por que essas decisões](#por-que-essas-decisões)
+- [Dados de exemplo](#dados-de-exemplo)
+- [Executando o projeto](#executando-o-projeto)
+- [API](#api)
+- [Testes e avaliação](#testes-e-avaliação)
+- [CI](#ci)
+- [Limitações e próximos passos](#limitações-e-próximos-passos)
+- [Licença](#licença)
+- [Autor](#autor)
+
+---
+
+## Visão geral
+
+O fluxo é dividido em duas etapas:
+
+1. **Ingestão**: documentos (ementas) são divididos em chunks, transformados em embeddings e armazenados no PostgreSQL com a extensão `pgvector`.
+2. **Consulta**: a pergunta do usuário é embedada, comparada por similaridade de cosseno contra os chunks indexados, e os trechos mais relevantes são enviados como contexto para um LLM local, que responde **citando o identificador da fonte usada**.
+
+Toda a stack de IA roda localmente via Ollama — sem depender de API paga de LLM ou de embeddings.
+
+---
+
+## Arquitetura
+
+```text
+                    ┌─────────────────────┐
+                    │       Cliente        │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌─────────────────────┐
+                    │       FastAPI        │
+                    │  /status   /ask      │
+                    └──────────┬───────────┘
+                               │
+                               ▼
+                    ┌─────────────────────┐
+                    │        RAG           │
+                    └───┬─────────────┬────┘
+                        │             │
+                        ▼             ▼
+              ┌──────────────┐  ┌──────────────┐
+              │  Retriever   │  │  Generation   │
+              └──────┬───────┘  └──────┬────────┘
+                     │                 │
+                     ▼                 ▼
+            ┌────────────────┐  ┌──────────────┐
+            │ Postgres +     │  │ Ollama (Qwen) │
+            │ pgvector       │  └──────────────┘
+            └────────────────┘
+                     ▲
+                     │ embeddings (Ollama)
+              ┌──────┴───────┐
+              │  Ingestão     │
+              │  (chunking)   │
+              └───────────────┘
+```
+
+### Fluxo de ingestão
+
+```text
+scripts/ingest.py
+       │
+       ▼
+carregar documentos (data/*.json)
+       │
+       ▼
+dividir em chunks (com overlap)
+       │
+       ▼
+gerar embedding por chunk (Ollama)
+       │
+       ▼
+upsert no Postgres (pgvector)
+```
+
+### Fluxo de consulta
+
+```text
+POST /ask
+    │
+    ▼
+embedar a pergunta
+    │
+    ▼
+buscar top-k chunks por similaridade de cosseno
+    │
+    ├── nenhum chunk relevante ──► resposta explícita de "não encontrado"
+    │
+    └── chunks encontrados
+              │
+              ▼
+        montar contexto citável
+              │
+              ▼
+        Qwen (Ollama) gera resposta citando [source_id]
+              │
+              ▼
+            resposta + fontes
+```
+
+---
+
+## Stack
+
+| Área | Tecnologia |
+|---|---|
+| Linguagem | Python 3.12 |
+| API | FastAPI |
+| Servidor ASGI | Uvicorn |
+| Banco vetorial | PostgreSQL + `pgvector` |
+| Driver PostgreSQL | Psycopg |
+| Embeddings e LLM | Ollama (`nomic-embed-text` + `qwen3:8b`) |
+| Containers | Docker / Docker Compose |
+| Testes | Pytest |
+| Lint | Ruff |
+| CI | GitHub Actions |
+
+---
+
+## Por que essas decisões
+
+### Por que pgvector em vez de um vector DB dedicado?
+
+Evita introduzir mais uma peça de infraestrutura só para armazenar vetores — o Postgres já é um banco relacional maduro, e `pgvector` permite combinar filtro por metadados (SQL comum) com busca por similaridade na mesma query.
+
+### Por que Ollama para embeddings e não uma API paga?
+
+Mantém o projeto executável localmente sem custo e sem dependência de terceiros, seguindo a mesma filosofia self-hosted do CrawlerJus.
+
+### Por que exigir citação de fonte na resposta?
+
+Um RAG sem citação não é auditável: o usuário não consegue verificar se a resposta reflete o conteúdo real. O prompt de geração instrui o modelo a citar `[source_id]` e a admitir explicitamente quando o contexto recuperado é insuficiente, em vez de inventar uma resposta.
+
+### Por que chunking próprio em vez de um text splitter de framework?
+
+Chunking é o ponto que mais afeta a qualidade do retrieval. Implementar a divisão (com overlap e sem cortar palavras) explicitamente, em vez de importar um splitter genérico, deixa visível a lógica que decide como o texto é fatiado — o que também facilita ajustá-la para o domínio jurídico depois (ex: dividir por seção da ementa).
+
+---
+
+## Dados de exemplo
+
+O arquivo [`data/sample_ementas.json`](data/sample_ementas.json) contém **6 ementas fictícias** (tribunal, relatores e teor inventados), usadas apenas para demonstrar o pipeline de ponta a ponta sem depender de uma base real. Não são decisões judiciais reais.
+
+Para usar dados reais, gere um JSON no mesmo formato (`source_id`, `ementa`, `tribunal`, `classe`, `relator`, `data_julgamento`) a partir de uma fonte legítima de jurisprudência — por exemplo, reaproveitando a camada de coleta do [CrawlerJus](https://github.com/Pauloh7/CrawlerJus).
+
+---
+
+## Executando o projeto
+
+### Pré-requisitos
+
+- Docker e Docker Compose
+- Git
+
+Diferente do CrawlerJus, este Compose **não exige GPU** — o Ollama roda em CPU por padrão, com latência maior de inferência. Para acelerar com GPU NVIDIA, adicione o bloco `deploy.resources.reservations.devices` ao serviço `ollama` no `docker-compose.yml`.
+
+### Subindo o ambiente
+
+```bash
+git clone git@github.com:Pauloh7/ai_legal_research.git
+cd ai_legal_research
+docker compose up -d
+```
+
+A API ficará disponível em `http://localhost:8001` (Swagger em `/docs`).
+
+### Indexando os dados de exemplo
+
+```bash
+docker compose exec api python scripts/ingest.py
+```
+
+### Desenvolvimento local sem Docker
+
+```bash
+cp .env.example .env
+poetry install
+poetry run uvicorn api.router:app --reload
+```
+
+---
+
+## API
+
+### `GET /status`
+
+```bash
+curl "http://localhost:8001/status"
+```
+
+### `POST /ask`
+
+```bash
+curl -X POST "http://localhost:8001/ask" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "question": "Cabe indenização por dano moral por inscrição indevida em cadastro de inadimplentes?",
+    "top_k": 3
+  }'
+```
+
+Resposta:
+
+```json
+{
+  "answer": "Sim. Segundo [SAMPLE-0001], a inscrição indevida em cadastro de inadimplentes, sem comprovação de débito ou notificação prévia, configura dano moral in re ipsa, dispensando prova do prejuízo.",
+  "sources": [
+    {
+      "source_id": "SAMPLE-0001",
+      "chunk_index": 0,
+      "tribunal": "Tribunal Fictício de Justiça",
+      "classe": "Apelação Cível",
+      "score": 0.8421
+    }
+  ]
+}
+```
+
+---
+
+## Testes e avaliação
+
+### Unitários (sem dependências externas, rodam no CI)
+
+```bash
+poetry run pytest tests/unit -q
+```
+
+Cobrem chunking (limites, overlap, corte de palavra), carregamento de documentos e montagem do contexto citável.
+
+### Avaliação de retrieval (manual, requer Postgres + Ollama rodando e dados indexados)
+
+```bash
+poetry run python tests/manual/eval_retrieval.py
+```
+
+Mede **recall@k** contra um conjunto de perguntas com fonte esperada conhecida (`GOLDEN_SET`) — ou seja, valida se o chunk correto está entre os top-k recuperados, não apenas se a resposta "parece boa". Fica fora do CI por depender de embeddings e modelo reais.
+
+### Lint
+
+```bash
+poetry run ruff check .
+```
+
+---
+
+## CI
+
+Pipeline no GitHub Actions, executado em `push` e `pull_request`:
+
+```text
+poetry check
+      ↓
+poetry install
+      ↓
+ruff check .
+      ↓
+pytest tests/unit
+      ↓
+poetry build
+```
+
+---
+
+## Limitações e próximos passos
+
+Projeto voltado para estudo e portfólio, com um MVP funcional de ponta a ponta. Evoluções planejadas:
+
+- busca híbrida (BM25 + vetorial), já que termos jurídicos exatos (número de lei, súmula) tendem a falhar em busca puramente semântica;
+- reranking com cross-encoder sobre o top-k antes de gerar a resposta;
+- filtros por metadado (tribunal, classe, período) combinados à busca vetorial;
+- métricas agregadas de avaliação (recall@k, MRR) versionadas e acompanhadas ao longo do tempo, não só impressas em um script manual;
+- pipeline de ingestão incremental a partir de uma fonte real de jurisprudência;
+- observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus.
+
+---
+
+## Licença
+
+Este projeto está licenciado sob os termos da [licença MIT](LICENSE).
+
+---
+
+## Autor
+
+**Paulo Henrique De Souza Gomes**
+
+[LinkedIn](https://www.linkedin.com/in/paulo-henrique-4a849139/)
+
+---
+
+## Observação
+
+Os dados usados neste repositório (`data/sample_ementas.json`) são fictícios e servem apenas para demonstrar o pipeline. O projeto foi desenvolvido com finalidade de estudo, demonstração técnica e portfólio.
