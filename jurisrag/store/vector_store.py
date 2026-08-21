@@ -34,6 +34,19 @@ def setup_schema(conn: psycopg.Connection) -> None:
         ON ementas USING hnsw (embedding vector_cosine_ops)
         """
     )
+    conn.execute(
+        """
+        ALTER TABLE ementas
+        ADD COLUMN IF NOT EXISTS content_tsv tsvector
+        GENERATED ALWAYS AS (to_tsvector('portuguese', content)) STORED
+        """
+    )
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS ementas_content_tsv_idx
+        ON ementas USING GIN (content_tsv)
+        """
+    )
 
 
 def upsert_chunk(
@@ -71,13 +84,33 @@ def upsert_chunk(
 
 
 def search(conn: psycopg.Connection, embedding: list[float], limit: int = 5) -> list[tuple]:
+    """Busca vetorial: ordena por similaridade de cosseno ao embedding da pergunta."""
     return conn.execute(
         """
         SELECT source_id, chunk_index, tribunal, classe, relator, data_julgamento, content,
-               1 - (embedding <=> %s) AS score
+               1 - (embedding <=> %s::vector) AS score
         FROM ementas
-        ORDER BY embedding <=> %s
+        ORDER BY embedding <=> %s::vector
         LIMIT %s
         """,
         (embedding, embedding, limit),
+    ).fetchall()
+
+
+def search_lexical(conn: psycopg.Connection, query: str, limit: int = 5) -> list[tuple]:
+    """Busca lexical: ordena por ts_rank_cd do Postgres sobre o texto do chunk.
+
+    Complementa a busca vetorial para termos jurídicos exatos (número de lei,
+    súmula, nome de parte) que a similaridade semântica pode não priorizar.
+    """
+    return conn.execute(
+        """
+        SELECT source_id, chunk_index, tribunal, classe, relator, data_julgamento, content,
+               ts_rank_cd(content_tsv, plainto_tsquery('portuguese', %s)) AS score
+        FROM ementas
+        WHERE content_tsv @@ plainto_tsquery('portuguese', %s)
+        ORDER BY score DESC
+        LIMIT %s
+        """,
+        (query, query, limit),
     ).fetchall()

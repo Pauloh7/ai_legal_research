@@ -100,22 +100,25 @@ POST /ask
     ▼
 embedar a pergunta
     │
-    ▼
-buscar top-k chunks por similaridade de cosseno
-    │
-    ├── nenhum chunk relevante ──► resposta explícita de "não encontrado"
-    │
-    └── chunks encontrados
+    ├──► busca vetorial (similaridade de cosseno)   ──┐
+    │                                                  ├──► Reciprocal Rank Fusion ──► top-k
+    └──► busca lexical (ts_rank_cd, full-text search) ─┘
               │
-              ▼
-        montar contexto citável
+              ├── nenhum chunk relevante ──► resposta explícita de "não encontrado"
               │
-              ▼
-        Qwen (Ollama) gera resposta citando [source_id]
-              │
-              ▼
-            resposta + fontes
+              └── chunks encontrados
+                        │
+                        ▼
+                  montar contexto citável
+                        │
+                        ▼
+                  Qwen (Ollama) gera resposta citando [source_id]
+                        │
+                        ▼
+                      resposta + fontes
 ```
+
+A busca é híbrida: os dois métodos rodam em paralelo sobre a base inteira e são combinados por posição no ranking (não por escore bruto — ver "Por que Reciprocal Rank Fusion" abaixo).
 
 ---
 
@@ -153,6 +156,12 @@ Um RAG sem citação não é auditável: o usuário não consegue verificar se a
 ### Por que chunking próprio em vez de um text splitter de framework?
 
 Chunking é o ponto que mais afeta a qualidade do retrieval. Implementar a divisão (com overlap e sem cortar palavras) explicitamente, em vez de importar um splitter genérico, deixa visível a lógica que decide como o texto é fatiado — o que também facilita ajustá-la para o domínio jurídico depois (ex: dividir por seção da ementa).
+
+### Por que busca híbrida (vetorial + lexical) via Reciprocal Rank Fusion?
+
+Similaridade semântica sozinha tende a falhar em termos jurídicos exatos — número de lei, súmula, nome de parte — porque o embedding captura sentido geral, não correspondência literal. A busca lexical usa o full-text search nativo do Postgres (`tsvector` + índice GIN + `ts_rank_cd`) em vez de uma lib de BM25 ou índice externo — mesma lógica de evitar nova peça de infraestrutura já usada na escolha do pgvector.
+
+Os dois rankings são combinados por **Reciprocal Rank Fusion** (`jurisrag/retrieval/fusion.py`): cada chunk recebe `1/(k + posição)` em cada ranking em que aparece, e os escores são somados. Isso evita ter que normalizar escalas incompatíveis — similaridade de cosseno (0 a 1) e `ts_rank_cd` (sem limite superior fixo) não são comparáveis diretamente, mas a *posição* de um chunk em cada ranking é.
 
 ---
 
@@ -287,11 +296,11 @@ poetry build
 
 Projeto voltado para estudo e portfólio, com um MVP funcional de ponta a ponta. Evoluções planejadas:
 
-- busca híbrida (BM25 + vetorial), já que termos jurídicos exatos (número de lei, súmula) tendem a falhar em busca puramente semântica;
 - reranking com cross-encoder sobre o top-k antes de gerar a resposta;
-- filtros por metadado (tribunal, classe, período) combinados à busca vetorial;
+- filtros por metadado (tribunal, classe, período) combinados à busca híbrida;
 - pipeline de ingestão incremental a partir de uma fonte real de jurisprudência;
-- observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus.
+- observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus;
+- a busca lexical hoje usa `ts_rank_cd` do Postgres (não o Okapi BM25 literal) e o pool de candidatos por método é fixo em 20 — passar a medir isso separadamente em `evals/` (recall vetorial-só vs. híbrido) ajudaria a validar se vale a pena trocar por algo mais sofisticado.
 
 ---
 
