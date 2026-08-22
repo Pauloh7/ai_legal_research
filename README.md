@@ -185,7 +185,7 @@ Para gerar (ou regerar, com outro tamanho/split) esse arquivo:
 poetry run python scripts/download_real_ementas.py --split test --limit 40
 ```
 
-O golden set de avaliação (`tests/manual/eval_retrieval.py`) ainda cobre só o sample fictício — estender para o corpus real é um próximo passo natural (ver [Limitações e próximos passos](#limitações-e-próximos-passos)).
+O golden set de avaliação (`jurisrag/evaluation/golden_set.py`) cobre os dois: 6 perguntas sobre o sample fictício e 7 sobre o corpus real do TJAL, estas últimas escritas em linguagem coloquial e evitando o vocabulário exato da ementa, para testar a busca semântica de verdade (não só correspondência de palavras). Na última execução: **recall@1 = 92,3%, MRR = 0,92** (12 de 13) — a única falha foi uma pergunta sobre usucapião de bem público cuja ementa nunca usa a palavra "usucapião", só termos correlatos ("interdito proibitório", "imprescritibilidade"), e o documento certo não apareceu nem no top 10. Resultados versionados em [`evals/results/`](evals/results/).
 
 ---
 
@@ -322,7 +322,7 @@ Projeto voltado para estudo e portfólio, com um MVP funcional de ponta a ponta.
 - filtros por metadado (tribunal, classe, período) combinados à busca híbrida;
 - observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus;
 - a busca lexical hoje usa `ts_rank_cd` do Postgres (não o Okapi BM25 literal) e o pool de candidatos por método é fixo em 20 — passar a medir isso separadamente em `evals/` (recall vetorial-só vs. híbrido) ajudaria a validar se vale a pena trocar por algo mais sofisticado;
-- estender o golden set de avaliação (`jurisrag/evaluation/golden_set.py`) para cobrir também o corpus real do TJAL, hoje restrito ao sample fictício;
+- investigar a falha conhecida do golden set (pergunta sobre usucapião de bem público que não recupera a ementa certa nem no top 10) — candidatos: ajustar o chunking daquele documento, revisar se o embedding captura bem sinônimos jurídicos distantes, ou aceitar como limite conhecido de um corpus de 46 documentos;
 - ingestão incremental (hoje `scripts/ingest.py`/`scripts/download_real_ementas.py` são execuções pontuais) a partir de uma fonte real de jurisprudência com atualização contínua, possivelmente reaproveitando a camada de coleta do CrawlerJus para outros tribunais além do TJAL.
 
 ---
