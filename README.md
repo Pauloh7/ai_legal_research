@@ -101,8 +101,11 @@ POST /ask
 embedar a pergunta
     │
     ├──► busca vetorial (similaridade de cosseno)   ──┐
-    │                                                  ├──► Reciprocal Rank Fusion ──► top-k
+    │                                                  ├──► Reciprocal Rank Fusion ──► top-10 (pool)
     └──► busca lexical (ts_rank_cd, full-text search) ─┘
+              │
+              ▼
+        Qwen reordena o pool lendo pergunta + candidatos juntos ──► top-k
               │
               ├── nenhum chunk relevante ──► resposta explícita de "não encontrado"
               │
@@ -118,7 +121,7 @@ embedar a pergunta
                       resposta + fontes
 ```
 
-A busca é híbrida: os dois métodos rodam em paralelo sobre a base inteira e são combinados por posição no ranking (não por escore bruto — ver "Por que Reciprocal Rank Fusion" abaixo).
+A busca é híbrida: os dois métodos rodam em paralelo sobre a base inteira e são combinados por posição no ranking (não por escore bruto — ver "Por que Reciprocal Rank Fusion" abaixo). O pool de 10 candidatos da fusão passa por um reranking antes de virar contexto — ver "Por que reranking com o próprio LLM" abaixo. Esse passo só entra no caminho de geração (`rag.ask`); a avaliação de retrieval (`eval_retrieval.py`/recall@k) mede a fusão híbrida crua, sem reranking.
 
 ---
 
@@ -162,6 +165,12 @@ Chunking é o ponto que mais afeta a qualidade do retrieval. Implementar a divis
 Similaridade semântica sozinha tende a falhar em termos jurídicos exatos — número de lei, súmula, nome de parte — porque o embedding captura sentido geral, não correspondência literal. A busca lexical usa o full-text search nativo do Postgres (`tsvector` + índice GIN + `ts_rank_cd`) em vez de uma lib de BM25 ou índice externo — mesma lógica de evitar nova peça de infraestrutura já usada na escolha do pgvector.
 
 Os dois rankings são combinados por **Reciprocal Rank Fusion** (`jurisrag/retrieval/fusion.py`): cada chunk recebe `1/(k + posição)` em cada ranking em que aparece, e os escores são somados. Isso evita ter que normalizar escalas incompatíveis — similaridade de cosseno (0 a 1) e `ts_rank_cd` (sem limite superior fixo) não são comparáveis diretamente, mas a *posição* de um chunk em cada ranking é.
+
+### Por que reranking com o próprio LLM em vez de um cross-encoder dedicado?
+
+Ollama não expõe um endpoint de cross-encoder — só chat e embeddings. Um cross-encoder de verdade (ex: BAAI/bge-reranker) exigiria somar `sentence-transformers` + `torch` como dependência, contrariando a decisão de manter tudo em cima do Ollama já usado no resto do projeto.
+
+Em vez disso, `jurisrag/retrieval/reranker.py` reaproveita o `qwen3:8b`: ele recebe a pergunta e os 10 candidatos da fusão RRF juntos, num único prompt, e devolve a ordem de relevância em JSON (`format="json"` do Ollama). Isso captura a mesma vantagem estrutural de um cross-encoder — julgar pergunta e candidato *em conjunto*, em vez de comparar cada um isoladamente contra um vetor de referência, como fazem a busca vetorial e a lexical — sem dependência nova. O trade-off: é mais lento (mais uma chamada ao LLM por pergunta) e, se o LLM devolver algo malformado, o reranking cai de volta para a ordem original do RRF (`_parse_ranking`, testado em `tests/unit/test_reranker.py`) em vez de quebrar a resposta.
 
 ---
 
@@ -286,6 +295,8 @@ poetry run python tests/manual/eval_retrieval.py
 
 Mede **recall@k** (em k=1,3,5,10) e **MRR** (*mean reciprocal rank*) contra um conjunto de perguntas com fonte esperada conhecida (`jurisrag/evaluation/golden_set.py`) — ou seja, valida se o chunk correto está entre os top-k recuperados, e em que posição, não apenas se a resposta "parece boa". Fica fora do CI por depender de embeddings e modelo reais.
 
+Mede **duas etapas separadamente sobre o mesmo pool de 10 candidatos**: a fusão híbrida (RRF) crua, e o resultado depois do reranking via LLM (o mesmo passo que `rag.ask()` usa antes de gerar a resposta) — para responder objetivamente se o reranking ajuda, em vez de só supor pelo comportamento em algumas perguntas manuais. Resultado medido na última execução: **recall@k e MRR idênticos entre as duas etapas (92,31%/0,9231)** — nas 12 perguntas que acertam, a fonte certa já estava em 1º lugar antes do reranking, que só reordenou as posições 2-3 (fontes de apoio) sem nunca promover uma errada acima da certa nem derrubar a certa do topo. Ou seja: nesse golden set, o reranking não piora nem comprovadamente melhora o resultado — só teria chance de mostrar valor com perguntas onde a fonte certa aparece nas posições 2-10 do RRF, o que hoje não existe no conjunto (ver [Limitações e próximos passos](#limitações-e-próximos-passos)).
+
 Cada execução grava um JSON versionado em [`evals/results/`](evals/results/), nomeado por timestamp e hash do commit, para acompanhar a evolução do recall/MRR ao longo do tempo (ex: comparar antes/depois de uma mudança no chunking ou na estratégia de busca). As funções de cálculo das métricas (`jurisrag/evaluation/metrics.py`) são puras e têm testes unitários no CI — só a parte que consulta o Postgres/Ollama fica fora dele.
 
 ### Lint
@@ -318,11 +329,11 @@ poetry build
 
 Projeto voltado para estudo e portfólio, com um MVP funcional de ponta a ponta. Evoluções planejadas:
 
-- reranking com cross-encoder sobre o top-k antes de gerar a resposta;
 - filtros por metadado (tribunal, classe, período) combinados à busca híbrida;
 - observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus;
 - a busca lexical hoje usa `ts_rank_cd` do Postgres (não o Okapi BM25 literal) e o pool de candidatos por método é fixo em 20 — passar a medir isso separadamente em `evals/` (recall vetorial-só vs. híbrido) ajudaria a validar se vale a pena trocar por algo mais sofisticado;
 - investigar a falha conhecida do golden set (pergunta sobre usucapião de bem público que não recupera a ementa certa nem no top 10) — candidatos: ajustar o chunking daquele documento, revisar se o embedding captura bem sinônimos jurídicos distantes, ou aceitar como limite conhecido de um corpus de 46 documentos;
+- o golden set hoje não tem nenhuma pergunta cuja fonte certa fique nas posições 2-10 do RRF (todo acerto já é 1º lugar) — por isso a comparação medida entre híbrido puro e híbrido+reranking dá empate técnico; incluir perguntas "difíceis" desse tipo é o único jeito de saber se o reranking (que soma uma chamada ao LLM por pergunta, mais latência) realmente compensa o custo;
 - ingestão incremental (hoje `scripts/ingest.py`/`scripts/download_real_ementas.py` são execuções pontuais) a partir de uma fonte real de jurisprudência com atualização contínua, possivelmente reaproveitando a camada de coleta do CrawlerJus para outros tribunais além do TJAL.
 
 ---
