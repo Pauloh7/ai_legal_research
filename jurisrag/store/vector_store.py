@@ -84,13 +84,17 @@ def upsert_chunk(
 
 
 def search(conn: psycopg.Connection, embedding: list[float], limit: int = 5) -> list[tuple]:
-    """Busca vetorial: ordena por similaridade de cosseno ao embedding da pergunta."""
+    """Busca vetorial: ordena por similaridade de cosseno ao embedding da pergunta.
+
+    Desempata por `id` para dar ordem estável entre execuções — sem isso,
+    empates de distância não têm ordem garantida pelo Postgres.
+    """
     return conn.execute(
         """
         SELECT source_id, chunk_index, tribunal, classe, relator, data_julgamento, content,
                1 - (embedding <=> %s::vector) AS score
         FROM ementas
-        ORDER BY embedding <=> %s::vector
+        ORDER BY embedding <=> %s::vector, id
         LIMIT %s
         """,
         (embedding, embedding, limit),
@@ -109,6 +113,11 @@ def search_lexical(conn: psycopg.Connection, query: str, limit: int = 5) -> list
     os seus termos presentes num único chunk, então exigir todos undermina o
     propósito da busca lexical. Com OR, `ts_rank_cd` ainda pontua mais alto
     quem casa mais termos — só não descarta quem casa só um.
+
+    Desempata por `id` (mesma razão do desempate em `search`): sem isso,
+    empates de `ts_rank_cd` — comuns aqui, já que o score é discreto — davam
+    resultados diferentes entre execuções idênticas, mudando quem entra no
+    pool de candidatos passado para a fusão RRF.
     """
     return conn.execute(
         """
@@ -122,7 +131,7 @@ def search_lexical(conn: psycopg.Connection, query: str, limit: int = 5) -> list
                ts_rank_cd(content_tsv, query.tsq) AS score
         FROM ementas, query
         WHERE content_tsv @@ query.tsq
-        ORDER BY score DESC
+        ORDER BY score DESC, id
         LIMIT %s
         """,
         (query, limit),

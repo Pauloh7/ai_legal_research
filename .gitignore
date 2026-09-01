@@ -25,3 +25,6 @@ venv/
 # Caches
 .pytest_cache/
 .ruff_cache/
+
+# Working notes (session continuity, not part of the project deliverable)
+SESSION_NOTES.md

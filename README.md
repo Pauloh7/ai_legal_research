@@ -194,7 +194,7 @@ Para gerar (ou regerar, com outro tamanho/split) esse arquivo:
 poetry run python scripts/download_real_ementas.py --split test --limit 40
 ```
 
-O golden set de avaliação (`jurisrag/evaluation/golden_set.py`) cobre os dois: 6 perguntas sobre o sample fictício e 7 sobre o corpus real do TJAL, estas últimas escritas em linguagem coloquial e evitando o vocabulário exato da ementa, para testar a busca semântica de verdade (não só correspondência de palavras). Na última execução: **recall@1 = 92,3%, MRR = 0,92** (12 de 13) — a única falha foi uma pergunta sobre usucapião de bem público cuja ementa nunca usa a palavra "usucapião", só termos correlatos ("interdito proibitório", "imprescritibilidade"), e o documento certo não apareceu nem no top 10. Resultados versionados em [`evals/results/`](evals/results/).
+O golden set de avaliação (`jurisrag/evaluation/golden_set.py`) cobre os dois: 6 perguntas sobre o sample fictício, 7 sobre o corpus real do TJAL escritas em linguagem coloquial evitando o vocabulário exato da ementa (testam busca semântica de verdade, não só correspondência de palavras), e mais 2 perguntas "difíceis" deliberadas, cuja fonte certa fica enterrada nas posições 2-10 da fusão híbrida em vez de em 1º lugar — usadas especificamente para medir se o reranking (ver seção de avaliação abaixo) resgata esses casos. Resultados versionados em [`evals/results/`](evals/results/).
 
 ---
 
@@ -295,7 +295,18 @@ poetry run python tests/manual/eval_retrieval.py
 
 Mede **recall@k** (em k=1,3,5,10) e **MRR** (*mean reciprocal rank*) contra um conjunto de perguntas com fonte esperada conhecida (`jurisrag/evaluation/golden_set.py`) — ou seja, valida se o chunk correto está entre os top-k recuperados, e em que posição, não apenas se a resposta "parece boa". Fica fora do CI por depender de embeddings e modelo reais.
 
-Mede **duas etapas separadamente sobre o mesmo pool de 10 candidatos**: a fusão híbrida (RRF) crua, e o resultado depois do reranking via LLM (o mesmo passo que `rag.ask()` usa antes de gerar a resposta) — para responder objetivamente se o reranking ajuda, em vez de só supor pelo comportamento em algumas perguntas manuais. Resultado medido na última execução: **recall@k e MRR idênticos entre as duas etapas (92,31%/0,9231)** — nas 12 perguntas que acertam, a fonte certa já estava em 1º lugar antes do reranking, que só reordenou as posições 2-3 (fontes de apoio) sem nunca promover uma errada acima da certa nem derrubar a certa do topo. Ou seja: nesse golden set, o reranking não piora nem comprovadamente melhora o resultado — só teria chance de mostrar valor com perguntas onde a fonte certa aparece nas posições 2-10 do RRF, o que hoje não existe no conjunto (ver [Limitações e próximos passos](#limitações-e-próximos-passos)).
+Mede **duas etapas separadamente sobre o mesmo pool de 10 candidatos**: a fusão híbrida (RRF) crua, e o resultado depois do reranking via LLM (o mesmo passo que `rag.ask()` usa antes de gerar a resposta) — para responder objetivamente se o reranking ajuda, em vez de só supor pelo comportamento em algumas perguntas manuais.
+
+Nas primeiras 13 perguntas do golden set, toda vez que a fonte certa aparecia entre os candidatos ela já vinha em 1º lugar no RRF puro — então o reranking nunca tinha chance de mudar nada, e a comparação dava empate técnico. Adicionei 2 perguntas "difíceis" deliberadas (achadas testando candidatas ao vivo até a fonte certa cair fora da 1ª posição) para dar ao reranking algo de fato para resgatar. Resultado, nas 15 perguntas:
+
+| | recall@1 | recall@3 | recall@5 | recall@10 | MRR |
+|---|---|---|---|---|---|
+| híbrido puro | 80,0% | 86,7% | 86,7% | 100,0% | 0,8511 |
+| híbrido + reranking | **93,3%** | **100,0%** | **100,0%** | 100,0% | **0,9667** |
+
+O reranking corrigiu 2 casos: uma pergunta sobre reajuste salarial de professor municipal (fonte certa em 2º lugar → promovida a 1º) e, mais notavelmente, resgatou a falha histórica sobre usucapião de bem público (a ementa nunca usa a palavra "usucapião", só termos correlatos como "interdito proibitório") — que só passou a aparecer no pool de candidatos depois de um bug de determinismo ter sido corrigido (ver abaixo), e o reranking a promoveu direto para 1º lugar.
+
+**Bug de determinismo encontrado durante esse teste:** `search()` e `search_lexical()` no `vector_store.py` não tinham desempate explícito no `ORDER BY` — em caso de empate de distância vetorial ou de `ts_rank_cd` (comum nesse último, já que o score é discreto), o Postgres não garante ordem estável entre execuções idênticas. Isso fazia o pool de candidatos passado à fusão RRF variar de uma execução para outra, inclusive fazendo um documento correto sumir do top 10 em algumas rodadas e aparecer em outras. Corrigido adicionando `id` como critério de desempate secundário em ambas as queries; validado rodando a mesma pergunta 3x seguidas e conferindo resultado idêntico.
 
 Cada execução grava um JSON versionado em [`evals/results/`](evals/results/), nomeado por timestamp e hash do commit, para acompanhar a evolução do recall/MRR ao longo do tempo (ex: comparar antes/depois de uma mudança no chunking ou na estratégia de busca). As funções de cálculo das métricas (`jurisrag/evaluation/metrics.py`) são puras e têm testes unitários no CI — só a parte que consulta o Postgres/Ollama fica fora dele.
 
@@ -332,8 +343,7 @@ Projeto voltado para estudo e portfólio, com um MVP funcional de ponta a ponta.
 - filtros por metadado (tribunal, classe, período) combinados à busca híbrida;
 - observabilidade (request id, duração por etapa) nos mesmos moldes do CrawlerJus;
 - a busca lexical hoje usa `ts_rank_cd` do Postgres (não o Okapi BM25 literal) e o pool de candidatos por método é fixo em 20 — passar a medir isso separadamente em `evals/` (recall vetorial-só vs. híbrido) ajudaria a validar se vale a pena trocar por algo mais sofisticado;
-- investigar a falha conhecida do golden set (pergunta sobre usucapião de bem público que não recupera a ementa certa nem no top 10) — candidatos: ajustar o chunking daquele documento, revisar se o embedding captura bem sinônimos jurídicos distantes, ou aceitar como limite conhecido de um corpus de 46 documentos;
-- o golden set hoje não tem nenhuma pergunta cuja fonte certa fique nas posições 2-10 do RRF (todo acerto já é 1º lugar) — por isso a comparação medida entre híbrido puro e híbrido+reranking dá empate técnico; incluir perguntas "difíceis" desse tipo é o único jeito de saber se o reranking (que soma uma chamada ao LLM por pergunta, mais latência) realmente compensa o custo;
+- o reranking mostrou ganho real (recall@1 80%→93,3%, MRR 0,85→0,97) mas soma uma chamada ao LLM por pergunta — falta medir a latência adicional em produção pra decidir se o trade-off vale a pena, e o golden set ainda é pequeno (15 perguntas, 2 delas "difíceis") pra generalizar a conclusão com confiança;
 - ingestão incremental (hoje `scripts/ingest.py`/`scripts/download_real_ementas.py` são execuções pontuais) a partir de uma fonte real de jurisprudência com atualização contínua, possivelmente reaproveitando a camada de coleta do CrawlerJus para outros tribunais além do TJAL.
 
 ---

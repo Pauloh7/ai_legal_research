@@ -56,4 +56,27 @@ GOLDEN_SET = [
         "question": "Existe prazo para um agente penitenciário pedir na Justiça uma gratificação que deixou de receber há anos?",
         "expected_source_id": "0733861-43.2016.8.02.0001",
     },
+    # Perguntas "difíceis" deliberadas: nas 13 anteriores, toda vez que a fonte
+    # certa aparecia entre os candidatos, ela já vinha em 1º lugar na fusão
+    # híbrida (RRF) — então o reranking via LLM nunca tinha chance de mudar
+    # nada (não tem como promover algo que já está no topo). Testando várias
+    # perguntas candidatas ao vivo, achei estas duas cuja fonte certa aparece
+    # nos candidatos mas fora da 1ª posição — servem pra medir se o reranking
+    # de fato resgata um acerto "enterrado" ou não.
+    {
+        "question": "Professor municipal pode cobrar diferença salarial de reajuste previsto em lei?",
+        "expected_source_id": "0700453-65.2016.8.02.0032",
+        # rank 2 na fusão híbrida pura (na frente: 0700341-48, outro caso de
+        # revisão de remuneração de servidor, mas sobre URV, não sobre lei
+        # municipal de reajuste do magistério)
+    },
+    {
+        "question": "Pode aumentar os honorários do advogado quando o recurso não é aceito?",
+        "expected_source_id": "0733861-43.2016.8.02.0001",
+        # rank 10 (última posição do pool) na fusão híbrida pura, estável
+        # entre execuções — o caso é majoritariamente sobre prescrição de uma
+        # gratificação de agente penitenciário; a majoração de honorários é
+        # só um dos pontos da ementa, então tanto a vetorial quanto a lexical
+        # dão pouco peso a esse aspecto específico.
+    },
 ]
